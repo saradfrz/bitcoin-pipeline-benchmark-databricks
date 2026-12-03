@@ -1,206 +1,74 @@
-# Bitcoin Data Pipeline on Databricks
+# BTCUSDT trade pipeline on Databricks Free Edition
 
-A batch data pipeline for analyzing Binance Spot BTCUSDT trades with PySpark and Delta Lake. It downloads daily trade archives, preserves raw records, produces normalized trades and daily summaries, and builds analytical tables for moving averages, cumulative volume delta, and VWAP.
+Build a daily trading dataset from Binance Spot executions. The first run takes one published CSV through raw trades, typed trades, a UTC daily summary and four indicator tables. Start with one day so you can verify the numbers before committing Free Edition compute to a historical load.
 
-The repository supports historical ingestion, daily incremental processing, full rebuilds, summary backfills, quality checks, and retention. It is designed for historical analytics rather than live trading or real-time streaming.
+## 1. Create the workspace and bring in the project
 
-## Data flow
+1. [Sign up for Free Edition](https://docs.databricks.com/aws/en/getting-started/free-edition) and open the workspace. Use serverless notebook compute for setup and the included SQL warehouse for the SQL examples.
+2. Extract the project locally. Put its contents in a Git repository you control, commit and push. At the repository root you should see `config.json`, `requirements.txt`, `docs/` and the top-level folders `etl/`, `src/`, `orchestration/` and `setup_init/`. For an existing repository, copy at that level. Each notebook searches its ancestors for **both** `config.json` and `src/configuration.py`.
+3. In **Workspace**, open your user folder and choose **Create → Git folder**. Enter your repository URL, authenticate with the Git provider if prompted, and select the branch containing these files. Open [setup_environment.py](setup_init/setup_environment.py) inside this Git folder. Databricks displays source notebooks without the `.py` suffix. [Git folder instructions](https://docs.databricks.com/aws/en/repos/git-operations-with-repos)
+4. In the notebook environment, make the packages in [requirements.txt](requirements.txt) available (`requests`, `PyYAML`, `databricks-sdk`). Apply the environment before running setup. The job YAML defines the dependencies for the separate job runs. [Serverless environment configuration](https://docs.databricks.com/aws/en/compute/serverless/dependencies)
 
-| Stage | What it does |
-| --- | --- |
-| Ingestion | Downloads daily ZIP archives from `data.binance.vision` and extracts CSV files into a Unity Catalog Volume. |
-| Bronze | Uses Auto Loader with `availableNow` to append raw CSV records to a Delta table. A checkpoint tracks processed files. |
-| Silver trades | Converts raw fields into typed values, including a UTC timestamp derived from microseconds. |
-| Silver daily summary | Aggregates trades into one row per symbol and UTC date: OHLC prices, volumes, trade counts, buy/sell totals, and daily delta. |
-| Gold | Produces 50-day and 200-day simple moving averages, cumulative volume delta, and daily VWAP. |
-| Retention | After a successful delta run, removes input archives and table rows older than the configured retention period. |
+For an existing checkout or deployed job that still uses the old paths, see [the exact path edits and redeployment steps](docs/operations.md#updating-an-existing-checkout-to-use-the-repository-root).
 
-Ingestion and processing are separate jobs. A successful ingestion job does not automatically start processing.
+## 2. Set the destination and deploy
 
-## Requirements
+Open [config.json](config.json). Use a dedicated catalog and schema set for the lab. The defaults create `btc_trading` with schemas `binance_bronze`, `binance_silver`, `binance_gold` and `orchestration`. Your identity needs permission to create the catalog or use an existing writable catalog, create schemas, tables and a volume there, and create and run jobs. If using another catalog, set `databricks.catalog` first and substitute its name in the SQL examples. Leave the symbol as `BTCUSDT` and leave `databricks_project_root` empty for the standard layout.
 
-- A Databricks workspace with Unity Catalog and serverless jobs available.
-- Permissions to create or use the configured catalog, schemas, Volume, tables, and jobs.
-- A configured Git connection to clone the repository.
-- Outbound access to `data.binance.vision` for downloads.
-- An interactive notebook environment with the packages listed in root `requirements.txt`: Requests, PyYAML, and the Databricks SDK.
+Run all cells in **setup_init/setup_environment**. It creates the namespaces, landing directories, seven analytical tables, one DQ table and four job definitions. The last cell prints links and IDs for `ingestion_full`, `full`, `ingestion_delta` and `delta`. Save these IDs under `databricks.jobs.ids` for this workspace. If the workspace already contains a job with one of those names, inspect its owner and project tag before choosing an ID. Deployment resets the settings of an adopted job.
 
-The job YAML files declare job environment dependencies. PySpark and Delta Lake are supplied by Databricks; do not install `databricks/tests/requirements.txt` into the workspace runtime. Job environment version defaults to `6`; select a version supported by your workspace.
+Open **Catalog → btc_trading** and confirm that the tables exist. Empty tables are expected here. Open **Jobs & Pipelines** and find the four jobs. The YAML supplies no schedule or cross-job trigger.
 
-## Repository structure
+## 3. Run one complete day
 
-| Path | Purpose |
-| --- | --- |
-| `config.json` | Catalog, schema, table, ingestion, retention, job, and evaluation settings. |
-| `requirements.txt` | Packages for interactive deployment and utility notebooks. |
-| `validate_project.py` | Local validation of workspace names, Python syntax, notebook paths, and job dependencies. |
-| `databricks/setup_init/` | Namespace/table setup and initial job deployment. |
-| `databricks/setup_redeploy/` | Synchronization of job definitions after repository updates. |
-| `databricks/historical_data/` | Historical ingestion entry point. |
-| `databricks/etl/` | Daily ingestion and Bronze entry points. |
-| `databricks/etl/silver_layer/` | Silver trades and daily-summary entry points. |
-| `databricks/etl/gold_layer/` | Four Gold model entry points. |
-| `databricks/orchestration/` | Job YAML definitions, deployment, reset, and retention notebooks. |
-| `databricks/quality/` | Landing and summary quality checks. |
-| `databricks/src/` | Shared Python and PySpark implementations. |
-| `databricks/debug_sql/` | Python notebooks to start jobs and cancel runs. |
-| `databricks/pipeline_evaluation/` | Data inspection and cost/usage reports. |
-| `databricks/tests/` | Local unit and Spark transformation tests. |
+1. Choose a published UTC date from 2025 onward. For a first run on an empty landing volume, use **two days before today UTC**. This leaves yesterday for an incremental exercise. If the archive is unavailable, select an earlier published day.
+2. Open **Jobs & Pipelines → ingestion_full → Run now with different parameters**. Set **both** `start_date` and `end_date` to the same date in `YYYY-MM-DD` format. Blank parameters default to the configured full start (initially 2026-01-01) through yesterday UTC. Check the actual date range before starting a long download.
+3. Wait for success. In **Catalog → btc_trading → binance_bronze → Volumes → landing_zone → unzipped**, verify a nonempty `BTCUSDT-trades-YYYY-MM-DD.csv`. If outbound access blocks Binance, download that day's ZIP locally from the [official archives](https://data.binance.vision/?prefix=data/spot/daily/trades/BTCUSDT/), extract the headerless CSV and upload it to **unzipped** through Catalog Explorer. Preserve the filename. This substitutes for the ingestion job only. Free Edition restricts outbound domains and compute usage. [Free Edition limits](https://docs.databricks.com/aws/en/getting-started/free-edition-limitations)
+4. In the fresh lab, run **full** and wait for all four Gold tasks to succeed. **Full truncates all seven analytical tables and removes the Bronze checkpoint after the landing check passes.** It rebuilds from every matching CSV in landing. Verify the entire intended history is present before using it against populated tables.
+5. In **SQL Editor**, select the warehouse and run the following query. On a one-day first run, expect one row, a positive trade count, populated VWAP and CVD for valid input, and two null SMAs during warm-up. A missing Gold row would disappear in this inner join, so also check that one row was returned.
 
-Executable `.py` notebooks begin with `# Databricks notebook source`. Shared modules under `src/` are ordinary Python files. Do not add an `.ipynb` copy with the same base name next to a source notebook, or give a notebook the same workspace name as a sibling folder.
-
-## Configuration
-
-Keep `config.json` at repository root and preserve the `databricks/` subfolder. Review these settings before deployment:
-
-| Setting | Default | Meaning |
-| --- | --- | --- |
-| `databricks_project_root` | Empty string | Discovers the current checkout's `databricks/` directory. An override must be its absolute workspace path. |
-| `databricks.catalog` | `btc_trading` | Target catalog. |
-| `databricks.schemas` | Bronze, Silver, Gold, orchestration schemas | Namespaces for data and validation audit records. |
-| `databricks.volume_name` | `landing_zone` | Volume created in the Bronze schema. |
-| `databricks.symbol` | `BTCUSDT` | Supported trading pair. |
-| `databricks.ingestion.full_start_date` | `2026-01-01` | Default beginning of historical ingestion. |
-| `databricks.max_files_per_trigger` | `5` | Maximum files per Auto Loader microbatch. |
-| `databricks.retention_days` | `366` | Retention period used by delta pruning. |
-| `databricks.jobs.ids` | Null values | Existing job IDs, or automatic discovery/creation. |
-| `databricks.evaluation` | Editable example window | Cost-report dates, currency, optional workspace ID, and exact-count setting. |
-
-With the defaults, files are stored under:
-
-```text
-/Volumes/btc_trading/binance_bronze/landing_zone/zipped
-/Volumes/btc_trading/binance_bronze/landing_zone/unzipped
-/Volumes/btc_trading/binance_bronze/landing_zone/_checkpoints/btcusdt_csv_bronze_v2
+```sql
+SELECT s.data, s.quantidade_trades, s.preco_fechamento,
+       v.vwap_diario, c.cvd_btc, a.sma_50d, b.sma_200d
+FROM btc_trading.binance_silver.btcusdt_daily_trade_summary s
+JOIN btc_trading.binance_gold.mart_btcusdt_vwap v USING (symbol, data)
+JOIN btc_trading.binance_gold.mart_btcusdt_cvd c USING (symbol, data)
+JOIN btc_trading.binance_gold.mart_btcusdt_sma_50d a USING (symbol, data)
+JOIN btc_trading.binance_gold.mart_btcusdt_sma_200d b USING (symbol, data)
+ORDER BY s.data DESC LIMIT 10;
 ```
 
-## First deployment
+## 4. Append the next day
 
-1. Commit the repository to your Git provider and clone it into a Databricks Git folder.
-2. Review root `config.json` and install the interactive dependencies from `requirements.txt` using the notebook environment controls.
-3. Open and run `databricks/setup_init/setup_environment.py`. It creates namespaces and empty tables, then creates or synchronizes all four jobs.
-4. Copy the printed IDs into `databricks.jobs.ids` in `config.json` and commit the configuration.
-5. Run **ingestion_full** and wait for success.
-6. Run **full** and wait for success.
-7. Run `databricks/pipeline_evaluation/data.py` to inspect sample records and table counts.
+After yesterday's UTC archive is published, run **ingestion_delta** with blank parameters for yesterday, wait for success, then run **delta**. If your first run ended earlier than two days ago, set the ingestion parameters from the next missing day through yesterday. Delta validates the daily summary through yesterday UTC. Inspect the same query for the additional days. A second processing run with the same immutable files should preserve trade counts. Keep ingestion, full and delta runs from overlapping because they share files, tables and checkpoint state.
 
-For separate setup steps, run the numbered notebooks in `setup_init/` from `01` through `05` instead of the combined setup notebook.
+## What each phase produces
 
-Setup does not migrate incompatible existing table schemas. Confirm that existing tables match this pipeline before loading data. Full processing truncates the configured data tables after landing validation succeeds.
+| Phase | Input → output | What happens |
+|---|---|---|
+| Landing | Binance daily ZIP → volume CSV | The downloader streams the archive to disk, extracts one CSV and checks the requested inclusive date range was delivered. |
+| Bronze | CSV → raw Delta table | Auto Loader appends seven string fields with symbol, file path and ingestion time. An AvailableNow run consumes available files in micro-batches and stops. |
+| Silver trades | Bronze → typed Delta trades | Convert identifiers, decimals, flags and UTC microseconds. Append rows for file paths absent from Silver. |
+| Silver summary | Typed executions → daily facts | Rebuild missing days or days with changed trade counts. Merge OHLC, volume, counts, VWAP and signed flow by symbol and UTC date. |
+| Gold | Daily facts → four Delta marts | Publish SMA50, SMA200, cumulative volume delta and daily VWAP independently after summary validation. |
+| Retention | Successful delta → bounded history | After all four marts succeed, delete matching files and rows strictly older than the configured cutoff (366 days by default). |
 
-## Operating the jobs
+## Which checks can stop a run?
 
-All four jobs are manual by default. Open **Jobs & Pipelines**, select the job, and choose **Run now**. Alternatively, use `databricks/debug_sql/run_tasks.py` and its `job` widget.
+| Where | Rule | Consequence |
+|---|---|---|
+| Ingestion | One extracted CSV per requested date, from 2025 onward through yesterday UTC | An unavailable date can produce `INCOMPLETE_INGESTION`. Verify the requested endpoints as well as internal gaps. |
+| Processing root | At least one recognized BTCUSDT CSV, valid date and name, nonzero size, unique dates and no gaps between the earliest and latest recognized files | Stops before Bronze or the full reset. Publishes `lo`, `hi`, `summary_hi` for downstream tasks. Unrelated files and partial downloads are ignored. |
+| After Silver summary | Exactly one BTCUSDT row per calendar date from `lo` through `hi` for full, or through yesterday UTC for delta | `BAD_SUMMARY` blocks all Gold branches. A pass updates the latest baseline for that symbol and mode. |
 
-| Job | Default behavior | When to use it |
-| --- | --- | --- |
-| `ingestion_full` | Downloads from the configured historical start through yesterday UTC. | Initial history or a custom download range. |
-| `full` | Rebuilds the seven data tables from all available landing CSVs. | Initial load or an intentional complete rebuild. |
-| `ingestion_delta` | Downloads yesterday's UTC archive. | Daily ingestion or downloading missing archives. |
-| `delta` | Loads unseen files, updates Silver and Gold, validates coverage, and prunes old data. | Daily processing and rebuilding missing summary dates. |
+These gates establish date coverage. Duplicated trade IDs, invalid numeric values and same-count corrections need separate inspection. The [debugging guide](docs/debugging.md) includes queries for these cases.
 
-### Daily operation
+## Documentation
 
-1. Run `ingestion_delta`.
-2. Wait for successful completion.
-3. Run `delta`.
-4. Inspect task results and the data report.
-
-A missing daily archive causes ingestion to fail rather than silently skip the day. Retry when the archive becomes available. Already downloaded nonempty files are reused.
-
-Do not run full, delta, ingestion, pruning, or deployment concurrently against the same tables and landing files. The concurrency limit applies separately to each job; it does not prevent overlap between different jobs.
-
-### Custom download range
-
-Both ingestion jobs accept these job parameters:
-
-```text
-start_date = 2026-10-01
-end_date   = 2026-10-07
-```
-
-Dates use inclusive `YYYY-MM-DD` bounds. Blank values resolve from the job's defaults at run time. The end date cannot exceed yesterday UTC, and archives before 2025 are rejected because this implementation expects microsecond trade timestamps.
-
-A custom range adds files to the landing directory. It does not restrict the next processing run to that range. Processing scope comes from all landing CSVs, whose dates must form a contiguous interval.
-
-### Full processing
-
-The dependency order is:
-
-1. Validate landing coverage and publish the date scope.
-2. Truncate the seven data tables and remove the dedicated Bronze checkpoint.
-3. Reload Bronze, then build Silver trades and daily summaries.
-4. Validate summary coverage.
-5. Rebuild all four Gold tables.
-
-Full has no automatic pruning task. A failed rebuild can leave partial results because table operations are separate commits. Resolve the failure and rerun the full graph from its root.
-
-### Delta processing and backfill
-
-Delta validates landing coverage, loads unseen CSVs, appends unseen source files into Silver, and rebuilds summary dates whose source counts differ or whose summary rows are missing. After summary validation, the four Gold models update affected dates. Pruning runs only after all four Gold tasks succeed.
-
-To recover a missing summary date, ensure its Silver trades are present and run `delta`. If a daily archive was never ingested, first download that date with an ingestion job, then run `delta`.
-
-Do not delete the Bronze checkpoint during normal delta operation. Its history prevents already processed files from being appended again.
-
-## Quality checks
-
-**Landing DQ** checks one listing of the landing CSV directory. It rejects empty input, invalid or empty matching archives, duplicate dates, and gaps between the earliest and latest archive dates. Full reset depends on this check succeeding.
-
-**Summary DQ** requires exactly one BTCUSDT summary row for every requested date. Full checks the earliest through latest landing date. Delta checks the earliest landing date through yesterday UTC. A historical dataset that ends before yesterday can pass full validation but fail delta validation.
-
-`orchestration.dq_summary_baseline` records the last successful summary check per symbol and load mode. It is an audit table, not an upstream prerequisite or proof that Gold completed.
-
-## Output tables
-
-All names below use the default `btc_trading` catalog.
-
-| Table | Contents |
-| --- | --- |
-| `binance_bronze.bronze_btcusdt_trades_raw` | Raw trade fields, symbol, source filename, and ingestion timestamp. |
-| `binance_silver.btcusdt_trades` | Typed trade records and UTC trade timestamps. |
-| `binance_silver.btcusdt_daily_trade_summary` | Daily OHLC, volumes, trade counts, buy/sell totals, and delta. |
-| `binance_gold.mart_btcusdt_sma_50d` | 50-calendar-day average closing price. |
-| `binance_gold.mart_btcusdt_sma_200d` | 200-calendar-day average closing price. |
-| `binance_gold.mart_btcusdt_cvd` | Cumulative net buyer/seller volume in BTC. |
-| `binance_gold.mart_btcusdt_vwap` | Daily USDT volume divided by daily BTC volume. |
-| `orchestration.dq_summary_baseline` | Latest successful summary-validation scope per load mode. |
-
-SMA values remain null until a complete window is available. CVD full rebuilds start accumulation from the first available summary date; incremental updates can preserve a prior retained cumulative value. Daily VWAP is null when BTC volume is zero.
-
-## Retention
-
-After successful delta processing, pruning removes complete ZIP/CSV archives and data rows strictly before UTC today minus `retention_days`. The cutoff date is retained. The checkpoint and summary-validation audit table remain.
-
-Pruning is not atomic across files and tables. Retry the prune task after a partial failure. No `VACUUM` is performed, so older Delta versions may still occupy storage.
-
-## Updating job definitions
-
-1. Edit the source notebooks, configuration, or YAML definitions.
-2. Validate locally before committing:
-
-   ```bash
-   python -m pip install -r requirements.txt
-   python validate_project.py
-   ```
-
-3. Commit and push, then pull the desired revision into the Databricks checkout.
-4. When all managed jobs are idle, run `databricks/setup_redeploy/01_redeploy_orchestration.py`.
-
-The redeploy notebook ensures namespaces/tables exist and synchronizes complete job settings without truncating data. Existing job IDs and run history are retained. YAML settings omitted from the new definition can be removed by the Jobs API reset. Deployment across four jobs is not atomic; rerun after resolving a partial deployment failure.
-
-A Git push alone does not pull workspace code or deploy jobs. Avoid changing the checkout while a job is running. Name-based discovery uses the existing `di-pipe-eng` ownership tag; the repository folder name can differ. Set explicit job IDs when deliberately adopting existing jobs.
-
-## Monitoring and troubleshooting
-
-| Situation | Action |
-| --- | --- |
-| Need samples and counts | Run `pipeline_evaluation/data.py`; exact counts can scan large tables. |
-| Need storage and cost estimates | Set the evaluation window and run `pipeline_evaluation/costs.py`. System-table reports require permissions and may be unavailable in Free Edition. |
-| Need to cancel a run | Use the Jobs UI or `debug_sql/stop_tasks.py`. Cancellation does not roll back completed writes. |
-| Landing DQ reports a missing day | Download the missing archive, then rerun processing. |
-| Delta summary DQ fails | Verify coverage through yesterday UTC and inspect preceding Silver tasks. |
-| Notebook path cannot be found | Preserve the supplied folder structure, check the configured root, and run local validation. |
-| A workspace node already exists | Check for notebook/file/folder name collisions before cloning or pulling. |
-
-Silver ingestion identifies new files by `source_file`; summary changes are detected by trade counts. Same-count corrections and partial deletions within previously seen Silver files require deliberate repair or a full rebuild. Quality checks validate daily coverage, not every trade field. Cost reports are list-price estimates rather than invoices.
+| If you want to… | Open |
+|---|---|
+| Understand the tables, keys, columns and lineage | [Data model](docs/data-model.md) |
+| Interpret a trade, OHLC, volume, VWAP, CVD and SMA | [Business fundamentals](docs/business-fundamentals.md) |
+| Locate files and tables, follow a run or redeploy jobs | [Orchestration and data access](docs/operations.md) |
+| Diagnose a failed task or an unexpected result | [Debugging and recovery](docs/debugging.md) |
+| Understand checkpoints, replay, merge, windows and retention | [Data engineering fundamentals](docs/engineering.md) |
