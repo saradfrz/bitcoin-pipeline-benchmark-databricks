@@ -1,13 +1,13 @@
 resources:
   jobs:
-    ingestion_full:
-      name: ingestion_full
+    bitcoin_BTCUSDT_ingestion_full:
+      name: bitcoin_BTCUSDT_ingestion_full
       max_concurrent_runs: 1
       queue:
         enabled: true
       tags:
-        project: di-pipe-eng
-        pipeline: ingestion_full
+        project: databricks-benchmark
+        pipeline: bitcoin_BTCUSDT_ingestion_full
       parameters:
       - name: start_date
         default: ''

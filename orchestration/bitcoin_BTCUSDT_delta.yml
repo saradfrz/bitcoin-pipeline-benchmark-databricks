@@ -1,13 +1,13 @@
 resources:
   jobs:
-    delta:
-      name: delta
+    bitcoin_BTCUSDT_delta:
+      name: bitcoin_BTCUSDT_delta
       max_concurrent_runs: 1
       queue:
         enabled: true
       tags:
-        project: di-pipe-eng
-        pipeline: delta
+        project: databricks-benchmark
+        pipeline: bitcoin_BTCUSDT_delta
       tasks:
       - task_key: BINANCE_BITCOIN_DELTA
         notebook_task:

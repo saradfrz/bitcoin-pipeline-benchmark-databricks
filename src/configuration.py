@@ -21,7 +21,7 @@ def load_config(root):
     c['landing'] = c['volume'] + '/unzipped'
     c['checkpoint'] = c['volume'] + '/_checkpoints/btcusdt_csv_bronze_v2'
     c['qualified_tables'] = {
-        k: f"{c['catalog']}.{c['schemas'][('bronze' if k == 'bronze' else 'silver' if k in ('trades','summary') else 'orchestration' if k == 'baseline' else 'gold')]}.{v}"
+        k: f"{c['catalog']}.{c['schemas'][('bronze' if k == 'bronze' else 'silver' if k in ('trades','summary') else 'data_quality' if k == 'baseline' else 'gold')]}.{v}"
         for k,v in c['tables'].items()
     }
     return c

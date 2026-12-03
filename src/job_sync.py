@@ -5,7 +5,12 @@ import re
 import yaml
 from src.project_validation import validate_workspace_names, is_notebook
 
-JOB_KEYS = ('full','delta','ingestion_full','ingestion_delta')
+JOB_KEYS = (
+    'bitcoin_BTCUSDT_full',
+    'bitcoin_BTCUSDT_delta',
+    'bitcoin_BTCUSDT_ingestion_full',
+    'bitcoin_BTCUSDT_ingestion_delta'
+    )
 
 
 def render_settings(config, key):
@@ -15,6 +20,7 @@ def render_settings(config, key):
     values = {'databricks_project_root':config['workspace_root'],
               'environment_version':config['jobs']['environment_version'],
               'performance_target':config['jobs']['performance_target']}
+
     # Replace only ${...}, leaving Databricks {{...}} task references intact.
     for k,v in values.items():
         text = text.replace('${'+k+'}', str(v))

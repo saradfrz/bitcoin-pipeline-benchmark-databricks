@@ -1,13 +1,13 @@
 resources:
   jobs:
-    full:
-      name: full
+    bitcoin_BTCUSDT_full:
+      name: bitcoin_BTCUSDT_full
       max_concurrent_runs: 1
       queue:
         enabled: true
       tags:
-        project: di-pipe-eng
-        pipeline: full
+        project: databricks-benchmark
+        pipeline: bitcoin_BTCUSDT_full
       tasks:
       - task_key: BINANCE_BITCOIN_FULL
         notebook_task:

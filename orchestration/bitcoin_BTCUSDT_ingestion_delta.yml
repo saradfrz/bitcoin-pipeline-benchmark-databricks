@@ -1,13 +1,13 @@
 resources:
   jobs:
-    ingestion_delta:
-      name: ingestion_delta
+    bitcoin_BTCUSDT_ingestion_delta:
+      name: bitcoin_BTCUSDT_ingestion_delta
       max_concurrent_runs: 1
       queue:
         enabled: true
       tags:
-        project: di-pipe-eng
-        pipeline: ingestion_delta
+        project: databricks-benchmark
+        pipeline: bitcoin_BTCUSDT_ingestion_delta
       parameters:
       - name: start_date
         default: ''
