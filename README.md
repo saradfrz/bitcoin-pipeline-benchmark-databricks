@@ -15,10 +15,16 @@ Open **Catalog → btc_trading** and confirm that the tables exist. Empty tables
 
 ## 3. Run one complete day
 
-1. Choose a published UTC date from 2025 onward. For a first run on an empty landing volume, use **two days before today UTC**. This leaves yesterday for an incremental exercise. If the archive is unavailable, select an earlier published day.
-2. Open **Jobs & Pipelines → ingestion_full → Run now with different parameters**. Set **both** `start_date` and `end_date` to the same date in `YYYY-MM-DD` format. Blank parameters default to the configured full start (initially 2026-01-01) through yesterday UTC. Check the actual date range before starting a long download.
+1. Choose a published UTC date from 2026 onward. For a first run on an empty landing volume, use **two days before today UTC** as `end_date`. This leaves yesterday for an incremental exercise. If the archive is unavailable, select an earlier published day.
+
+2. Open **Jobs & Pipelines → ingestion_full → Run now with different parameters**. 
+Set **both** `start_date` and `end_date` to the same date in `YYYY-MM-DD` format. Blank parameters default to the configured full start (initially 2026-01-01) through yesterday UTC. 
+Check the actual date range before starting a long download.
+
 3. Wait for success. In **Catalog → btc_trading → binance_bronze → Volumes → landing_zone → unzipped**, verify a nonempty `BTCUSDT-trades-YYYY-MM-DD.csv`. If outbound access blocks Binance, download that day's ZIP locally from the [official archives](https://data.binance.vision/?prefix=data/spot/daily/trades/BTCUSDT/), extract the headerless CSV and upload it to **unzipped** through Catalog Explorer. Preserve the filename. This substitutes for the ingestion job only. Free Edition restricts outbound domains and compute usage. [Free Edition limits](https://docs.databricks.com/aws/en/getting-started/free-edition-limitations)
+
 4. In the fresh lab, run **full** and wait for all four Gold tasks to succeed. **Full truncates all seven analytical tables and removes the Bronze checkpoint after the landing check passes.** It rebuilds from every matching CSV in landing. Verify the entire intended history is present before using it against populated tables.
+
 5. In **SQL Editor**, select the warehouse and run the following query. On a one-day first run, expect one row, a positive trade count, populated VWAP and CVD for valid input, and two null SMAs during warm-up. A missing Gold row would disappear in this inner join, so also check that one row was returned.
 
 ```sql
@@ -33,7 +39,6 @@ ORDER BY s.data DESC LIMIT 10;
 ```
 
 ## 4. Append the next day
-
 After yesterday's UTC archive is published, run **ingestion_delta** with blank parameters for yesterday, wait for success, then run **delta**. If your first run ended earlier than two days ago, set the ingestion parameters from the next missing day through yesterday. Delta validates the daily summary through yesterday UTC. Inspect the same query for the additional days. A second processing run with the same immutable files should preserve trade counts. Keep ingestion, full and delta runs from overlapping because they share files, tables and checkpoint state.
 
 ## What each phase produces
