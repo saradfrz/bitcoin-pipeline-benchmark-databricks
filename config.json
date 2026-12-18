@@ -33,9 +33,7 @@
       "performance_target": "STANDARD",
       "ids": {
         "full": null,
-        "delta": null,
-        "ingestion_full": null,
-        "ingestion_delta": null
+        "delta": null
       }
     },
     "evaluation": {
