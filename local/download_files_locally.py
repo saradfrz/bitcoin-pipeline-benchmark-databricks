@@ -7,8 +7,8 @@ from binance_downloader import BinanceTradeDownloader
 folder = Path(r"")
 
 downloader = BinanceTradeDownloader(
-    start_date="01/01/2026",
-    end_date="09/11/2026",
+    start_date="18/12/2025",
+    end_date="18/12/2026",
     volume=str(folder),
 )
 
