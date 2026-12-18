@@ -13,7 +13,7 @@
     "retention_days": 366,
     "max_files_per_trigger": 5,
     "tables": {
-      "bronze": "bronze_btcusdt_trades_raw",
+      "bronze": "btcusdt_trades_raw",
       "trades": "btcusdt_trades",
       "summary": "btcusdt_daily_trade_summary",
       "sma_50d": "mart_btcusdt_sma_50d",
