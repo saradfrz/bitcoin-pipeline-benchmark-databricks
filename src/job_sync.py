@@ -7,9 +7,7 @@ from src.project_validation import validate_workspace_names, is_notebook
 
 JOB_KEYS = (
     'bitcoin_BTCUSDT_full',
-    'bitcoin_BTCUSDT_delta',
-    'bitcoin_BTCUSDT_ingestion_full',
-    'bitcoin_BTCUSDT_ingestion_delta'
+    'bitcoin_BTCUSDT_delta'
     )
 
 
