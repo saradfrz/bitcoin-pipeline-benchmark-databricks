@@ -15,16 +15,6 @@ resources:
           default: ""
       tasks:
       tasks:
-      - task_key: INGESTION_DELTA
-        notebook_task:
-          notebook_path: ${databricks_project_root}/etl/ingestion
-          source: WORKSPACE
-          base_parameters:
-            start_date: '{{job.parameters.start_date}}'
-            end_date: '{{job.parameters.end_date}}'
-        environment_key: Default
-        timeout_seconds: 14400
-        max_retries: 0
       - task_key: BINANCE_BITCOIN_DELTA
         notebook_task:
           notebook_path: ${databricks_project_root}/quality/dq_landing_delta
