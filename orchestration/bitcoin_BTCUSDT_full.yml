@@ -8,6 +8,11 @@ resources:
       tags:
         project: databricks-benchmark
         pipeline: bitcoin_BTCUSDT_full
+      parameters:
+        - name: start_date
+          default: ""
+        - name: end_date
+          default: ""
       tasks:
       - task_key: INGESTION_FULL
         notebook_task:

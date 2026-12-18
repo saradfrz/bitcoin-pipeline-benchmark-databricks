@@ -8,6 +8,12 @@ resources:
       tags:
         project: databricks-benchmark
         pipeline: bitcoin_BTCUSDT_delta
+      parameters:
+        - name: start_date
+          default: ""
+        - name: end_date
+          default: ""
+      tasks:
       tasks:
       - task_key: INGESTION_DELTA
         notebook_task:
