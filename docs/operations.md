@@ -14,12 +14,12 @@
 
 Both jobs validate the uploaded dates and file schemas. Each runs Auto Loader, Silver trades, the daily summary, the summary check and four parallel Gold tasks.
 
-- `bitcoin_BTCUSDT_full` resets the seven data tables and Parquet checkpoint before Bronze. Check the entire intended date range before launching.
-- `bitcoin_BTCUSDT_delta` processes newly arrived files and prunes tables only after all four Gold tasks succeed. Coverage ends on the newest file date.
+- `bitcoin_BTCUSDT_full` resets the seven data tables and Parquet checkpoint before Bronze. It loads through D−2 and excludes D−1, even if already uploaded. Check the entire intended date range before launching.
+- `bitcoin_BTCUSDT_delta` processes D−1 only and prunes tables only after all four Gold tasks succeed. D is the UTC date at the start of each landing check. Run full first if you need to catch up on earlier days.
 
 Only one run per job can execute at once. Avoid overlapping the two jobs or uploading files during a run.
 
-The landing task publishes a dictionary under the task-value key `scope`. The workflow passes it to the full reset and the post-summary check where applicable. Running either consumer notebook alone with blank widgets skips that handoff and fails to decode the scope. Use the job graph for a normal run.
+The landing task publishes a dictionary under the task-value key `scope`. The workflow passes it to Bronze, the summary check, full reset and delta retention where applicable. Running either consumer notebook alone with blank widgets skips that handoff and fails to decode the scope. Use the job graph for a normal run.
 
 ## Inspect a completed run
 

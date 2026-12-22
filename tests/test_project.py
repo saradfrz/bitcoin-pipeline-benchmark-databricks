@@ -138,18 +138,18 @@ def test_parquet_landing(tmp_path):
     config = dict(load_config(ROOT), landing=str(tmp_path))
     (tmp_path / 'BTCUSDT-trades-2026-01-01.csv').touch()
     with pytest.raises(ValueError, match='EMPTY_LANDING'):
-        inspect_landing(config, 'full')
+        inspect_landing(config, 'full', date(2026, 1, 4))
     path = tmp_path / 'BTCUSDT-trades-2026-01-02.parquet'
     table = pa.table({name: ['1'] for name in PARQUET_COLUMNS})
     pq.write_table(table, path)
     for mode in ('full', 'delta'):
-        scope = inspect_landing(config, mode)
+        scope = inspect_landing(config, mode, date(2026, 1, 4 if mode == 'full' else 3))
         assert scope['lo'] == scope['hi'] == scope['summary_hi'] == '2026-01-02'
     assert retention_start('2026-01-02', 366) == date(2025, 1, 2)
     for invalid in (table.slice(0, 0), table.drop(['qty']), table.set_column(0, 'trade_id', pa.array([1]))):
         pq.write_table(invalid, path)
         with pytest.raises(ValueError, match='BAD_ARCHIVE'):
-            inspect_landing(config, 'full')
+            inspect_landing(config, 'full', date(2026, 1, 4))
 
 
 def test_bronze_projection(spark):
@@ -167,11 +167,38 @@ def test_bronze_projection(spark):
                named_struct('file_path', '/sample.parquet') AS _metadata
     """)
     config = load_config(ROOT)
-    raw = bronze_source(client, config)
+    raw = bronze_source(client, config, dict(mode='delta', load_lo='2026-01-01', hi='2026-01-01'))
     reader.format.assert_called_once_with('cloudFiles')
     reader.option.assert_any_call('cloudFiles.format', 'parquet')
-    reader.load.assert_called_once_with(config['landing'] + '/BTCUSDT-trades-*.parquet')
+    reader.option.assert_any_call('pathGlobFilter', 'BTCUSDT-trades-2026-01-01.parquet')
+    reader.load.assert_called_once_with(config['landing'])
     assert raw.columns == RAW_COLUMNS + ['symbol', 'source_file', 'ingested_at']
     row = normalize(raw).first()
     assert (row.quantity, row.quote_quantity, row.trade_time_us) == (2, 21, 1767225600000001)
     assert row.source_file == '/sample.parquet' and row.is_buyer_maker is False
+
+
+def test_split_at_utc_midnight(tmp_path, spark):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from src.landing import inspect_landing, input_glob, PARQUET_COLUMNS
+
+    config = dict(load_config(ROOT), landing=str(tmp_path))
+    today = date(2027, 1, 1)
+    table = pa.table({k: ['1'] for k in PARQUET_COLUMNS})
+    paths = [tmp_path / f'BTCUSDT-trades-{today-timedelta(days=n)}.parquet' for n in range(4)]
+    for path in paths:
+        pq.write_table(table, path)
+    for mode, expected in [('full', [True, True, False, False]), ('delta', [False, False, True, False])]:
+        scope = inspect_landing(config, mode, today)
+        glob = input_glob(config['symbol'], scope)
+        matcher = spark._jvm.org.apache.hadoop.fs.GlobPattern(glob)
+        assert [matcher.matches(p.name) for p in reversed(paths)] == expected
+        assert scope['summary_hi'] == scope['hi'] == ('2026-12-30' if mode == 'full' else '2026-12-31')
+    paths[1].unlink()
+    assert inspect_landing(config, 'full', today)['hi'] == '2026-12-30'
+    with pytest.raises(ValueError, match='MISSING_DAY'):
+        inspect_landing(config, 'delta', today)
+    paths[2].unlink()
+    with pytest.raises(ValueError, match='MISSING_DAY'):
+        inspect_landing(config, 'full', today)

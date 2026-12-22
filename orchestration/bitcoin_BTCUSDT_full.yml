@@ -32,7 +32,8 @@ resources:
         notebook_task:
           notebook_path: ${databricks_project_root}/etl/bronze_btcusdt_trades_raw
           source: WORKSPACE
-          base_parameters: {}
+          base_parameters:
+            scope: '{{tasks.BINANCE_BITCOIN_FULL.values.scope}}'
         environment_key: Default
         timeout_seconds: 14400
         max_retries: 0

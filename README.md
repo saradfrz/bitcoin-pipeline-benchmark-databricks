@@ -33,10 +33,10 @@ For an empty workspace, leave [config.json](config.json) at its defaults. Check 
 1. Run the five notebooks in [setup_init](setup_init/) in numeric order. They create the catalog and volume, Bronze, Silver, Gold and quality tables, then deploy two manual jobs. Keep the job IDs printed by notebook 05 in your workspace copy of the configuration if explicit binding is needed.
 2. Upload completed files directly to `/Volumes/btc_trading/binance_bronze/landing_zone`. Use one `BTCUSDT-trades-YYYY-MM-DD.parquet` per UTC day with no gaps. Keep filenames immutable and finish uploading before starting a run. See the [seven-column contract](docs/data-model.md).
 3. Run [dq_landing_scope](quality/dq_landing_scope.py) to inspect the date range and Parquet footers. Confirm both endpoints against your expected coverage.
-4. Run `bitcoin_BTCUSDT_full` for the initial load. **Full clears existing Bronze, Silver and Gold tables and the Parquet checkpoint after validation.** Confirm that the volume contains all dates you want to rebuild.
-5. Upload subsequent days and run `bitcoin_BTCUSDT_delta`. The job reuses the checkpoint and prunes table history to the configured window measured from the newest uploaded day. Source files stay in the volume. Keep full and delta runs separate.
+4. Run `bitcoin_BTCUSDT_full` for the initial load. **Full clears existing Bronze, Silver and Gold tables and the Parquet checkpoint after validation.** Full requires continuous history through D−2. D is the UTC date when landing validation starts. D−1 can already be in the volume. A missing D−2 stops full before reset.
+5. Run `bitcoin_BTCUSDT_delta` to load D−1 only. It requires yesterday’s file and prunes tables to the configured window ending yesterday. If you missed earlier days, rebuild history with full first. Source files stay in the volume. Keep full and delta runs separate.
 
-For a small test in an empty catalog, start with one day, append the following day, then rerun delta without changing the files. The query should return two daily rows with unchanged counts and volumes on the last run.
+For a small test in an empty catalog, stage D−2 and D−1 together. Run full, confirm only D−2 is present, then run delta twice without changing the files. The query should return two daily rows with unchanged counts and volumes on the last run.
 
 ```sql
 SELECT data, quantidade_trades, volume_total_btc, volume_total_usdt, vwap_diario

@@ -4,7 +4,7 @@
 
 Upload immutable Parquet files to the Bronze volume. The processing job uses Spark Structured Streaming only at the file-to-Bronze boundary. Auto Loader's `availableNow=True` trigger lets one run drain available input and terminate. The default limit of five files per trigger bounds a micro-batch, so one run can process more than five files.
 
-The Bronze checkpoint lives at `/Volumes/btc_trading/binance_bronze/landing_zone/_checkpoints/btcusdt_parquet_bronze_v1`. It persists stream progress between runs. Delta table history serves another purpose: it records committed versions of the destination table. Keeping the checkpoint but truncating Bronze can leave previously consumed files missing from the table. Keeping the table but discarding stream progress can cause replay. The full reset deliberately clears both after checking landing. [Auto Loader documentation](https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/production)
+The Bronze checkpoint lives at `/Volumes/btc_trading/binance_bronze/landing_zone/_checkpoints/btcusdt_parquet_bronze_v1`. Separate subdirectories track full and each delta date. An exact filename filter limits discovery to the root task’s UTC interval so a staged D−1 file can still be loaded after full. Delta table history serves another purpose: it records committed versions of the destination table. Keeping the checkpoint but truncating Bronze can leave previously consumed files missing from the table. Keeping the table but discarding stream progress can cause replay. The full reset deliberately clears both after checking landing. [Auto Loader documentation](https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/production)
 
 ## What “incremental” means at each stage
 
@@ -27,13 +27,13 @@ The daily Silver table and incremental Gold tables use Delta `MERGE` on `(symbol
 
 ## Retained history and reproducibility
 
-After all four Gold branches succeed, delta keeps the latest configured number of calendar days in the data tables, including the latest uploaded day. This makes historical runs independent of the execution date. Pruning leaves the source files, checkpoint and quality baseline intact. Full reloads all uploaded history.
+After all four Gold branches succeed, delta keeps the latest configured number of calendar days in the data tables, ending on D−1 UTC. Pruning leaves the source files, checkpoint and quality baseline intact. Full reloads history through D−2 UTC.
 
 An incremental CVD may carry a seed from history that has since been pruned. A full rebuild from the remaining archives begins at zero and can consequently produce a different absolute CVD level. The first 49 or 199 closes in the retained range can also lose their previously available lookback on a full rebuild. Compare benchmarks using the same archive dates, timezone, timestamp unit, indicator warm-up and cumulative starting point.
 
 ## A small reproducibility exercise
 
 1. Run the one-day example in the [README](../README.md). Record the landing filename, summary count, BTC volume, VWAP and run ID.
-2. Upload the following day and run delta. Record the same measures for the original day and the newly added days.
+2. Run delta for D−1. Record the same measures for the original day and the newly added days.
 3. Run delta once more with identical files. Compare **per-day counts and measures**. Stable values illustrate the intended retry behavior. The baseline's validation time and run ID should advance.
 4. Compare the Gold VWAP with `volume_total_usdt / nullif(volume_total_btc, 0)` from Silver, allowing for the mart's eight decimal places. This tests an economic invariant independently of the job's calendar checks.

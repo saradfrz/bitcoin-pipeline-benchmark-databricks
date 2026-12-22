@@ -18,4 +18,5 @@ config = load_config(_repo)
 # COMMAND ----------
 from pipeline import Pipeline
 pipeline = Pipeline(spark, dbutils, config)
-pipeline.bronze()
+dbutils.widgets.text('scope', '')
+pipeline.bronze(json.loads(dbutils.widgets.get('scope')))

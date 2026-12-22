@@ -1,4 +1,5 @@
 """Read the local converter's Parquet contract from the Bronze volume."""
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from src.configuration import landing_scope, retention_start
@@ -15,17 +16,30 @@ PARQUET_COLUMNS = {
 }
 
 
-def inspect_landing(config, mode):
+def inspect_landing(config, mode, today=None):
     """Validate the daily files and read their footers before allowing a reset."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
     if mode not in ('full', 'delta'):
         raise ValueError('Expected full or delta')
+    today = today or datetime.now(timezone.utc).date()
+    end = today - timedelta(days=2 if mode == 'full' else 1)
     root = Path(config['landing'])
-    files = list(root.glob(config['symbol'] + '-trades-*.parquet'))
+    prefix = config['symbol'] + '-trades-'
+    files = []
+    for path in root.glob(prefix + '*.parquet'):
+        day = date.fromisoformat(path.stem[len(prefix):])
+        if day <= end:
+            files.append(path)
     scope = landing_scope([(p.name, p.stat().st_size) for p in files], config['symbol'])
+    if scope['hi'] != end.isoformat():
+        raise ValueError(f'MISSING_DAY: {mode} requires {end} UTC')
+    scope['load_lo'] = scope['lo'] if mode == 'full' else scope['hi']
+    scope['mode'] = mode
     for path in files:
+        if mode == 'delta' and path.name != f'{prefix}{end}.parquet':
+            continue
         metadata = pq.read_metadata(path)
         schema = metadata.schema.to_arrow_schema()
         if (metadata.num_rows == 0 or sorted(schema.names) != sorted(PARQUET_COLUMNS)
@@ -38,17 +52,27 @@ def inspect_landing(config, mode):
     return scope
 
 
-def bronze_source(spark, config):
+def input_glob(symbol, scope):
+    # Filter discovery before Auto Loader records files in its checkpoint.
+    start = date.fromisoformat(scope['load_lo'])
+    end = date.fromisoformat(scope['hi'])
+    if start > end or (scope['mode'] == 'delta' and start != end):
+        raise ValueError('Invalid Bronze load interval')
+    dates = [str(start + timedelta(days=i)) for i in range((end - start).days + 1)]
+    pattern = dates[0] if len(dates) == 1 else '{' + ','.join(dates) + '}'
+    return f'{symbol}-trades-{pattern}.parquet'
+
+
+def bronze_source(spark, config, scope):
     from pyspark.sql import functions as F
 
     schema = ', '.join(f'`{name}` STRING' for name in PARQUET_COLUMNS)
-    path = f"{config['landing']}/{config['symbol']}-trades-*.parquet"
     stream = (spark.readStream.format('cloudFiles')
               .option('cloudFiles.format', 'parquet')
-              .option('cloudFiles.useStrictGlobber', 'true')
+              .option('pathGlobFilter', input_glob(config['symbol'], scope))
               .option('cloudFiles.includeExistingFiles', 'true')
               .option('cloudFiles.maxFilesPerTrigger', config['max_files_per_trigger'])
-              .schema(schema).load(path))
+              .schema(schema).load(config['landing']))
     return stream.select(
         *(F.col(name).alias(target) for name, target in PARQUET_COLUMNS.items()),
         F.lit(config['symbol']).alias('symbol'),

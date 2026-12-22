@@ -3,7 +3,7 @@ from datetime import date, datetime, timezone
 from pyspark.sql import functions as F
 from delta.tables import DeltaTable
 from src.configuration import retention_start
-from src.landing import bronze_source, inspect_landing
+from src.landing import bronze_source, input_glob, inspect_landing
 from src.transforms import RAW_COLUMNS, normalize, changed_days, summarize, sma, cvd, vwap
 
 
@@ -55,19 +55,27 @@ class Pipeline:
         return scope
 
     def reset_full(self, scope):
-        if not scope or not scope.get('lo') or not scope.get('hi'):
+        if not scope or scope.get('mode') != 'full' or not scope.get('lo') or not scope.get('hi'):
             raise ValueError('FULL reset requires successful landing validation task output.')
         # A retry is safe; only run in the full graph, before Bronze.
         for key, table in self.t.items():
             if key != 'baseline':
                 self.spark.sql(f'TRUNCATE TABLE {table}')
-        # The full load reuses Auto Loader so the next delta has a valid checkpoint.
+        # A rebuild also resets daily checkpoints, so yesterday can be replayed.
         self.dbutils.fs.rm(self.c['checkpoint'],True)
 
-    def bronze(self):
-        source = bronze_source(self.spark, self.c)
+    def bronze(self, scope):
+        checkpoint = self.c['checkpoint'] + '/full'
+        if scope['mode'] == 'delta':
+            filename = input_glob(self.c['symbol'], scope)
+            # Older deployments may already have loaded yesterday in a full run.
+            if self.table('bronze').where(F.col('source_file').endswith('/' + filename)).limit(1).count():
+                print(f'Already loaded: {filename}')
+                return
+            checkpoint = self.c['checkpoint'] + '/delta/' + scope['hi']
+        source = bronze_source(self.spark, self.c, scope)
         query = (source.writeStream.format('delta').outputMode('append')
-            .option('checkpointLocation',self.c['checkpoint']).trigger(availableNow=True).toTable(self.t['bronze']))
+            .option('checkpointLocation',checkpoint).trigger(availableNow=True).toTable(self.t['bronze']))
         query.awaitTermination()
 
     def silver_trades(self):
