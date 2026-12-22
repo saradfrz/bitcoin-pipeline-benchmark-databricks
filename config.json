@@ -22,18 +22,12 @@
       "vwap": "mart_btcusdt_vwap",
       "baseline": "dq_summary_baseline"
     },
-    "ingestion": {
-      "full_start_date": "2026-01-01",
-      "sleep_seconds": 1.0,
-      "max_retries": 3,
-      "timeout_seconds": 120
-    },
     "jobs": {
       "environment_version": "6",
       "performance_target": "STANDARD",
       "ids": {
-        "full": null,
-        "delta": null
+        "bitcoin_BTCUSDT_full": null,
+        "bitcoin_BTCUSDT_delta": null
       }
     },
     "evaluation": {

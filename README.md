@@ -1,6 +1,6 @@
 # Bitcoin Pipeline Benchmark · Databricks
 
-Turn one day of Binance BTCUSDT spot trades into Delta tables on Databricks Free Edition. You’ll load one CSV, verify the daily trading figures in SQL and append the next day using a separate pair of jobs.
+Build daily Bitcoin trading indicators from Binance BTCUSDT spot trades on Databricks. Supply daily Parquet files in a Unity Catalog volume. Auto Loader writes raw Delta rows to Bronze, Silver normalizes trades and aggregates daily activity, and Gold calculates SMA, CVD and VWAP. Databricks needs no Binance connection.
 
 ## 1. Open the project in Databricks
 
@@ -28,24 +28,33 @@ For an empty workspace, leave [config.json](config.json) at its defaults. Check 
 | `databricks.retention_days` | Default 366. The 200-day moving average requires at least 200. |
 | `databricks.jobs.ids` | Leave the IDs unset until the first deployment. Never reuse IDs from another workspace. |
 
-## 3. Install the tables and jobs
+## 3. Install and load
 
-In **Workspace → your Git folder → setup_init**, open each notebook in order and choose **Run all**. Wait for it to finish before opening the next. Databricks may hide the `.py` extension.
+1. Run the five notebooks in [setup_init](setup_init/) in numeric order. They create the catalog and volume, Bronze, Silver, Gold and quality tables, then deploy two manual jobs. Keep the job IDs printed by notebook 05 in your workspace copy of the configuration if explicit binding is needed.
+2. Upload completed files directly to `/Volumes/btc_trading/binance_bronze/landing_zone`. Use one `BTCUSDT-trades-YYYY-MM-DD.parquet` per UTC day with no gaps. Keep filenames immutable and finish uploading before starting a run. See the [seven-column contract](docs/data-model.md).
+3. Run [dq_landing_scope](quality/dq_landing_scope.py) to inspect the date range and Parquet footers. Confirm both endpoints against your expected coverage.
+4. Run `bitcoin_BTCUSDT_full` for the initial load. **Full clears existing Bronze, Silver and Gold tables and the Parquet checkpoint after validation.** Confirm that the volume contains all dates you want to rebuild.
+5. Upload subsequent days and run `bitcoin_BTCUSDT_delta`. The job reuses the checkpoint and prunes table history to the configured window measured from the newest uploaded day. Source files stay in the volume. Keep full and delta runs separate.
 
-| Notebook | Result |
-| --- | --- |
-| [01_create_namespaces.py](setup_init/01_create_namespaces.py) | Catalog, schemas and the `landing_zone` volume with `zipped` and `unzipped` directories |
-| [02_create_bronze_layer.py](setup_init/02_create_bronze_layer.py) | Raw trade table |
-| [03_create_silver_layer.py](setup_init/03_create_silver_layer.py) | Typed trades, daily summary and quality baseline |
-| [04_create_gold_layer.py](setup_init/04_create_gold_layer.py) | Four daily indicator tables |
-| [05_deploy_orchestration.py](setup_init/05_deploy_orchestration.py) | Four jobs, their links and a JSON object containing the job IDs |
+For a small test in an empty catalog, start with one day, append the following day, then rerun delta without changing the files. The query should return two daily rows with unchanged counts and volumes on the last run.
 
-**Save the IDs before redeploying.** Replace the entire value of `databricks.jobs.ids` in your workspace copy of [config.json](config.json) with the JSON object printed by notebook 05. Preserve its full `bitcoin_BTCUSDT_...` keys. The short placeholder keys in the original file do not match the keys [job_sync.py](src/job_sync.py) looks up. Keep the other job settings intact.
+```sql
+SELECT data, quantidade_trades, volume_total_btc, volume_total_usdt, vwap_diario
+FROM btc_trading.binance_silver.btcusdt_daily_trade_summary
+ORDER BY data;
+```
 
-In **Catalog**, expect eight empty tables across the four schemas. In **Jobs & Pipelines**, confirm the four jobs below. Start each job manually and wait for success before starting the next one.
+## Migrating from CSV
 
-| When | First, download the files | Then, process them |
-| --- | --- | --- |
-| Fresh installation | `bitcoin_BTCUSDT_ingestion_full` | `bitcoin_BTCUSDT_full` |
-| Daily update | `bitcoin_BTCUSDT_ingestion_delta` | `bitcoin_BTCUSDT_delta` |
+Pause any old download schedules in the workspace. Notebook 05 updates only the two processing jobs. Run full with the complete Parquet history before using delta against a previous CSV deployment. CSV and Parquet paths have separate checkpoints and would otherwise risk duplicating trades.
 
+## Optional local preparation
+
+For existing headerless CSV files in `unzipped/`, use the local converter from the repository root. It writes to `parquet/` and replaces matching outputs. Skip this step if the files are ready. Upload the files themselves directly to the volume.
+
+```powershell
+python -m pip install -r local/requirements.txt
+python local/download_files_locally.py
+```
+
+See [operations](docs/operations.md), [quality checks](quality/quality_checks.md) and [debugging](docs/debugging.md).

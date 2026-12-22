@@ -56,7 +56,7 @@ def resolve_job(client, config, key, settings):
         raise ValueError(f'Ambiguous name {settings["name"]}; set jobs.ids.{key} in config.json.')
     if matches:
         tags=matches[0].settings.tags or {}
-        if tags.get('project')!='di-pipe-eng':
+        if tags.get('project') != settings['tags']['project']:
             raise ValueError(f'Existing {key} job is not tagged for this project; explicitly set its ID to adopt it.')
         return matches[0].job_id
     return None
@@ -80,6 +80,6 @@ def sync_jobs(config, client=None):
             client.api_client.do('POST','/api/2.2/jobs/reset',body={'job_id':job_id,'new_settings':settings})
         ids[key]=job_id
         print(f'{key}: {client.config.host.rstrip("/")}/#job/{job_id}')
-    print('Copy these IDs into config.json databricks.jobs.ids and commit:')
+    print('Copy these IDs into config.json databricks.jobs.ids in your workspace copy:')
     print(json.dumps(ids,indent=2))
     return ids

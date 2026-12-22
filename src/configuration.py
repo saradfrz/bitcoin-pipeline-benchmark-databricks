@@ -2,7 +2,7 @@
 import json
 import re
 from pathlib import Path
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 
 
 def load_config(root):
@@ -18,8 +18,8 @@ def load_config(root):
         raise ValueError('Retention must cover the 200-day indicator.')
     c = dict(c, repo_root=str(root), workspace_root=cfg.get('databricks_project_root') or str(root))
     c['volume'] = f"/Volumes/{c['catalog'].lower()}/{c['schemas']['bronze'].lower()}/{c['volume_name'].lower()}"
-    c['landing'] = c['volume'] + '/unzipped'
-    c['checkpoint'] = c['volume'] + '/_checkpoints/btcusdt_csv_bronze_v2'
+    c['landing'] = c['volume']
+    c['checkpoint'] = c['volume'] + '/_checkpoints/btcusdt_parquet_bronze_v1'
     c['qualified_tables'] = {
         k: f"{c['catalog']}.{c['schemas'][('bronze' if k == 'bronze' else 'silver' if k in ('trades','summary') else 'data_quality' if k == 'baseline' else 'gold')]}.{v}"
         for k,v in c['tables'].items()
@@ -27,32 +27,26 @@ def load_config(root):
     return c
 
 
-def date_range(mode, start, end, full_start, today=None):
-    today = today or datetime.now(timezone.utc).date()
-    yesterday = today - timedelta(days=1)
-    lo = date.fromisoformat(start) if start else (date.fromisoformat(full_start) if mode == 'full' else yesterday)
-    hi = date.fromisoformat(end) if end else yesterday
-    if mode not in ('full','delta') or lo > hi or hi > yesterday:
-        raise ValueError('Use full/delta and an inclusive range ending no later than yesterday UTC.')
-    return lo, hi
-
-
 def landing_scope(files, symbol):
     """Validate a single listing, ignoring ZIP/partial/unrelated files."""
     days = []
-    pattern = re.compile(rf'{re.escape(symbol)}-trades-(\d{{4}}-\d{{2}}-\d{{2}})\.csv')
+    pattern = re.compile(rf'{re.escape(symbol)}-trades-(\d{{4}}-\d{{2}}-\d{{2}})\.parquet')
     for name, size in files:
-        if not name.startswith(symbol + '-trades-') or not name.endswith('.csv'):
+        if not name.startswith(symbol + '-trades-') or not name.endswith('.parquet'):
             continue
         match = pattern.fullmatch(name)
         if not match or size <= 0:
-            raise ValueError('BAD_ARCHIVE: invalid name or empty CSV: ' + name)
+            raise ValueError('BAD_ARCHIVE: invalid name or empty Parquet: ' + name)
         days.append(date.fromisoformat(match[1]))
     if not days:
-        raise ValueError('EMPTY_LANDING: no CSV archives')
+        raise ValueError('EMPTY_LANDING: no Parquet archives')
     if len(days) != len(set(days)):
         raise ValueError('DUPLICATE_DAY')
     lo, hi = min(days), max(days)
     if len(days) != (hi-lo).days+1:
         raise ValueError('MISSING_DAY: landing coverage is not contiguous')
     return {'lo':lo.isoformat(), 'hi':hi.isoformat()}
+
+
+def retention_start(hi, days):
+    return date.fromisoformat(hi) - timedelta(days=days - 1)

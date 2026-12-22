@@ -12,7 +12,7 @@ downloader = BinanceTradeDownloader(
     volume=str(folder),
 )
 
-downloader.run()
+# downloader.run()
 
 csv_files = sorted((folder / "unzipped").glob("*.csv"))
 if not csv_files:

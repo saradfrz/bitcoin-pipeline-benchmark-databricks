@@ -5,32 +5,29 @@ import pytest
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0,str(ROOT/'src'))
-from configuration import date_range, landing_scope, load_config
+from configuration import landing_scope, load_config
 from job_sync import render_settings
 
 
-def test_dates_and_landing():
-    assert date_range('full','','','2026-01-01',date(2026,11,6)) == (date(2026,1,1),date(2026,11,5))
-    assert date_range('delta','','','2026-01-01',date(2026,11,6)) == (date(2026,11,5),date(2026,11,5))
-    assert date_range('delta','2026-02-01','2026-02-03','2026-01-01',date(2026,11,6))[0]==date(2026,2,1)
-    with pytest.raises(ValueError):date_range('delta','2026-11-07','','2026-01-01',date(2026,11,6))
-    assert landing_scope([('BTCUSDT-trades-2026-01-01.csv',1),('BTCUSDT-trades-2026-01-02.csv',2)],'BTCUSDT')['hi']=='2026-01-02'
-    for files in [[],[('BTCUSDT-trades-2026-02-30.csv',1)], [('BTCUSDT-trades-2026-01-01.csv',0)],
-                  [('BTCUSDT-trades-2026-01-01.csv',1)]*2,
-                  [('BTCUSDT-trades-2026-01-01.csv',1),('BTCUSDT-trades-2026-01-03.csv',1)]]:
+def test_landing():
+    assert load_config(ROOT)['landing'] == '/Volumes/btc_trading/binance_bronze/landing_zone'
+    assert landing_scope([('BTCUSDT-trades-2026-01-01.parquet',1),('BTCUSDT-trades-2026-01-02.parquet',2)],'BTCUSDT')['hi']=='2026-01-02'
+    for files in [[],[('BTCUSDT-trades-2026-02-30.parquet',1)], [('BTCUSDT-trades-2026-01-01.parquet',0)],
+                  [('BTCUSDT-trades-2026-01-01.parquet',1)]*2,
+                  [('BTCUSDT-trades-2026-01-01.parquet',1),('BTCUSDT-trades-2026-01-03.parquet',1)]]:
         with pytest.raises(ValueError):landing_scope(files,'BTCUSDT')
 
 
 def test_yaml_graphs():
     config=load_config(ROOT)
-    for key in ['full','delta','ingestion_full','ingestion_delta']:
+    for key in ['bitcoin_BTCUSDT_full','bitcoin_BTCUSDT_delta']:
         settings=render_settings(config,key)
         assert settings['name']==key
         assert settings['max_concurrent_runs']==1
-        assert len(settings['tasks'])==(10 if key in ('full','delta') else 1)
+        assert len(settings['tasks'])==10
         assert 'schedule' not in settings
-        if key=='delta':assert len(settings['tasks'][-1]['depends_on'])==4
-        if key=='full':assert settings['tasks'][1]['task_key']=='FULL_RESET_AFTER_LANDING_CHECK'
+        if key=='bitcoin_BTCUSDT_delta':assert len(settings['tasks'][-1]['depends_on'])==4
+        if key=='bitcoin_BTCUSDT_full':assert settings['tasks'][1]['task_key']=='FULL_RESET_AFTER_LANDING_CHECK'
 
 
 @pytest.fixture(scope='module')
@@ -47,11 +44,14 @@ def spark():
 def test_summary_backfill(spark):
     from transforms import normalize, summarize, changed_days
     from pyspark.sql import functions as F
-    raw=spark.createDataFrame([
-      ('2','12','2','24','1767225600000002','true','true','BTCUSDT','day1'),
-      ('1','10','1','10','1767225600000001','false','true','BTCUSDT','day1'),
-      ('3','20','3','60','1767312000000001','false','true','BTCUSDT','day2')],
-      'trade_id string, price string, quantity string, quote_quantity string, trade_time_us string, is_buyer_maker string, is_best_match string, symbol string, source_file string').withColumn('ingested_at',F.current_timestamp())
+    raw = spark.sql('''
+        SELECT *, current_timestamp() AS ingested_at FROM VALUES
+          ('2','12','2','24','1767225600000002','true','true','BTCUSDT','day1'),
+          ('1','10','1','10','1767225600000001','false','true','BTCUSDT','day1'),
+          ('3','20','3','60','1767312000000001','false','true','BTCUSDT','day2')
+        AS raw(trade_id, price, quantity, quote_quantity, trade_time_us,
+               is_buyer_maker, is_best_match, symbol, source_file)
+    ''')
     trades=normalize(raw).withColumn('data',F.to_date('trade_timestamp_utc'))
     summary=summarize(trades).cache()
     rows=summary.orderBy('data').collect()
@@ -72,8 +72,12 @@ def test_summary_backfill(spark):
 def test_gold_incremental_matches_full(spark):
     from transforms import sma, cvd, vwap
     from pyspark.sql import functions as F
-    daily=spark.createDataFrame([('BTCUSDT',date(2026,1,1)+timedelta(days=i),float(i+1),float((-1)**i),2.,float(2*(i+1))) for i in range(205)],
-       'symbol string, data date, preco_fechamento double, delta_btc double, volume_total_btc double, volume_total_usdt double')
+    daily = spark.sql('''
+        SELECT 'BTCUSDT' AS symbol, date_add(DATE '2026-01-01', int(id)) AS data,
+               double(id+1) AS preco_fechamento, pow(-1,id) AS delta_btc,
+               double(2) AS volume_total_btc, double(2*(id+1)) AS volume_total_usdt
+        FROM range(205)
+    ''')
     d=date(2026,2,1)
     changed=daily.withColumn('preco_fechamento',F.when(F.col('data')==d,999.).otherwise(F.col('preco_fechamento'))).withColumn(
        'delta_btc',F.when(F.col('data')==d,5.).otherwise(F.col('delta_btc'))).withColumn(
@@ -99,17 +103,17 @@ def test_sync_preserves_ids_and_sends_complete_settings():
     calls=[]
     class Jobs:
         def list(self,name):
-            return [SimpleNamespace(job_id=42,settings=SimpleNamespace(name=name,tags={'project':'di-pipe-eng'}))] if name=='full' else []
+            return [SimpleNamespace(job_id=42,settings=SimpleNamespace(name=name,tags={'project':'databricks-benchmark'}))] if name=='bitcoin_BTCUSDT_full' else []
         def list_runs(self,**kw):return []
     class Api:
         def do(self,method,path,body):
             calls.append((path,body));return {'job_id':100+len(calls)}
     client=SimpleNamespace(jobs=Jobs(),api_client=Api(),config=SimpleNamespace(host='https://example.invalid'))
     result=sync_jobs(config,client)
-    assert result['full']==42
+    assert result['bitcoin_BTCUSDT_full']==42
     assert calls[0][0]=='/api/2.2/jobs/reset'
     assert len(calls[0][1]['new_settings']['tasks'])==10
-    assert len([p for p,b in calls if p.endswith('/create')])==3
+    assert len([p for p,b in calls if p.endswith('/create')])==1
 
 
 def test_sync_validates_every_target_before_mutation():
@@ -118,8 +122,56 @@ def test_sync_validates_every_target_before_mutation():
     config=load_config(ROOT)
     class Jobs:
         def list(self,name):
-            if name=='delta':return [SimpleNamespace(job_id=1,settings=SimpleNamespace(name=name,tags={}))]
+            if name=='bitcoin_BTCUSDT_delta':return [SimpleNamespace(job_id=1,settings=SimpleNamespace(name=name,tags={}))]
             return []
     client=SimpleNamespace(jobs=Jobs())
     with pytest.raises(ValueError,match='not tagged'):
         sync_jobs(config,client)
+
+
+def test_parquet_landing(tmp_path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from src.landing import inspect_landing, PARQUET_COLUMNS
+    from src.configuration import retention_start
+
+    config = dict(load_config(ROOT), landing=str(tmp_path))
+    (tmp_path / 'BTCUSDT-trades-2026-01-01.csv').touch()
+    with pytest.raises(ValueError, match='EMPTY_LANDING'):
+        inspect_landing(config, 'full')
+    path = tmp_path / 'BTCUSDT-trades-2026-01-02.parquet'
+    table = pa.table({name: ['1'] for name in PARQUET_COLUMNS})
+    pq.write_table(table, path)
+    for mode in ('full', 'delta'):
+        scope = inspect_landing(config, mode)
+        assert scope['lo'] == scope['hi'] == scope['summary_hi'] == '2026-01-02'
+    assert retention_start('2026-01-02', 366) == date(2025, 1, 2)
+    for invalid in (table.slice(0, 0), table.drop(['qty']), table.set_column(0, 'trade_id', pa.array([1]))):
+        pq.write_table(invalid, path)
+        with pytest.raises(ValueError, match='BAD_ARCHIVE'):
+            inspect_landing(config, 'full')
+
+
+def test_bronze_projection(spark):
+    from src.landing import bronze_source
+    from src.transforms import RAW_COLUMNS, normalize
+    from unittest.mock import MagicMock
+
+    # Stand in for the Databricks-only cloudFiles reader, then use real Spark expressions.
+    client = MagicMock()
+    reader = client.readStream
+    reader.format.return_value = reader.option.return_value = reader.schema.return_value = reader
+    reader.load.return_value = spark.sql("""
+        SELECT '7' trade_id, '10.50' price, '2' qty, '21' quote_qty,
+               '1767225600000001' AS `time`, 'False' is_buyer_maker, 'True' is_best_match,
+               named_struct('file_path', '/sample.parquet') AS _metadata
+    """)
+    config = load_config(ROOT)
+    raw = bronze_source(client, config)
+    reader.format.assert_called_once_with('cloudFiles')
+    reader.option.assert_any_call('cloudFiles.format', 'parquet')
+    reader.load.assert_called_once_with(config['landing'] + '/BTCUSDT-trades-*.parquet')
+    assert raw.columns == RAW_COLUMNS + ['symbol', 'source_file', 'ingested_at']
+    row = normalize(raw).first()
+    assert (row.quantity, row.quote_quantity, row.trade_time_us) == (2, 21, 1767225600000001)
+    assert row.source_file == '/sample.parquet' and row.is_buyer_maker is False

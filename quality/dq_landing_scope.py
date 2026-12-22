@@ -16,6 +16,5 @@ from configuration import load_config
 config = load_config(_repo)
 
 # COMMAND ----------
-# Interactive read-only inspection; job roots publish the same result as a task value.
-from configuration import landing_scope
-print(landing_scope([(f.name,f.size) for f in dbutils.fs.ls(config['landing']) if not f.isDir()], config['symbol']))
+from src.landing import inspect_landing
+print(inspect_landing(config, 'full'))

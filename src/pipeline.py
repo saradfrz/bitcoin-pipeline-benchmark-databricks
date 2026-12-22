@@ -1,8 +1,9 @@
 """Delta Lake I/O and orchestration operations."""
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from pyspark.sql import functions as F
 from delta.tables import DeltaTable
-from src.configuration import landing_scope
+from src.configuration import retention_start
+from src.landing import bronze_source, inspect_landing
 from src.transforms import RAW_COLUMNS, normalize, changed_days, summarize, sma, cvd, vwap
 
 
@@ -20,8 +21,6 @@ class Pipeline:
         for schema in self.c['schemas'].values():
             self.spark.sql(f"CREATE SCHEMA IF NOT EXISTS {self.c['catalog']}.{schema}")
         self.spark.sql(f"CREATE VOLUME IF NOT EXISTS {self.c['catalog']}.{self.c['schemas']['bronze']}.{self.c['volume_name']}")
-        self.dbutils.fs.mkdirs(self.c['landing'])
-        self.dbutils.fs.mkdirs(self.c['volume']+'/zipped')
 
     def setup_bronze(self):
         columns = ', '.join(f'{name} STRING' for name in RAW_COLUMNS)
@@ -48,12 +47,9 @@ class Pipeline:
         self.setup_gold()
 
     def landing_check(self, mode):
-        files = [(f.name,f.size) for f in self.dbutils.fs.ls(self.c['landing']) if not f.isDir()]
-        scope = landing_scope(files,self.c['symbol'])
-        scope['summary_hi'] = ((datetime.now(timezone.utc).date()-timedelta(days=1)).isoformat()
-                               if mode=='delta' else scope['hi'])
-        if scope['summary_hi'] < scope['lo']:
-            raise ValueError('INVALID_SCOPE')
+        scope = inspect_landing(self.c, mode)
+        if mode == 'delta' and self.table('bronze').where(F.col('source_file').endswith('.csv')).limit(1).count():
+            raise ValueError('Legacy CSV rows in Bronze. Migrate with a full rebuild before delta.')
         self.dbutils.jobs.taskValues.set(key='scope',value=scope)
         print(scope)
         return scope
@@ -69,14 +65,7 @@ class Pipeline:
         self.dbutils.fs.rm(self.c['checkpoint'],True)
 
     def bronze(self):
-        schema = ', '.join(f'{name} STRING' for name in RAW_COLUMNS)
-        source = (self.spark.readStream.format('cloudFiles').option('cloudFiles.format','csv')
-            .option('header','false').option('mode','FAILFAST')
-            .option('cloudFiles.includeExistingFiles','true')
-            .option('cloudFiles.maxFilesPerTrigger',self.c['max_files_per_trigger'])
-            .option('pathGlobFilter',self.c['symbol']+'-trades-*.csv').schema(schema).load(self.c['landing'])
-            .select(*RAW_COLUMNS,F.lit(self.c['symbol']).alias('symbol'),F.col('_metadata.file_path').alias('source_file'),
-                    F.current_timestamp().alias('ingested_at')))
+        source = bronze_source(self.spark, self.c)
         query = (source.writeStream.format('delta').outputMode('append')
             .option('checkpointLocation',self.c['checkpoint']).trigger(availableNow=True).toTable(self.t['bronze']))
         query.awaitTermination()
@@ -125,16 +114,9 @@ class Pipeline:
                   cvd(daily,previous,full) if key=='cvd' else vwap(daily,previous,full))
         self.merge(result,key,full)
 
-    def prune(self):
-        cutoff = datetime.now(timezone.utc).date()-timedelta(days=self.c['retention_days'])
-        # Remove expired input files first, chronologically. Keep checkpoint metadata.
-        for folder, suffix in [('unzipped','.csv'),('zipped','.zip')]:
-            import re
-            pattern = re.compile(rf"{self.c['symbol']}-trades-(\d{{4}}-\d{{2}}-\d{{2}}){re.escape(suffix)}")
-            for item in sorted(self.dbutils.fs.ls(self.c['volume']+'/'+folder),key=lambda f:f.name):
-                match = pattern.fullmatch(item.name)
-                if match and date.fromisoformat(match[1]) < cutoff:
-                    self.dbutils.fs.rm(item.path)
+    def prune(self, scope):
+        # Keep the source volume intact, even for historical benchmark replays.
+        cutoff = retention_start(scope['hi'], self.c['retention_days'])
         cutoff_us = int((datetime.combine(cutoff,datetime.min.time(),tzinfo=timezone.utc)-datetime(1970,1,1,tzinfo=timezone.utc)).total_seconds()*1_000_000)
         for key in self.t:
             if key=='baseline':

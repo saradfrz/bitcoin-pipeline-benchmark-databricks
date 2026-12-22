@@ -130,6 +130,55 @@ class BinanceTradeDownloader:
         finally:
             partial.unlink(missing_ok=True)
 
+
+    def convert_to_parquet(self, csv_path):
+        """Stream a headerless trade CSV into volume/parquet using PyArrow.
+
+        Preserve raw values as strings for the Snowflake Bronze COPY mapping.
+        Conversion replaces an existing output only after a successful write.
+        Install the optional dependency with: python -m pip install pyarrow
+        """
+        try:
+            import pyarrow as pa
+            import pyarrow.csv as arrow_csv
+            import pyarrow.parquet as parquet
+        except ImportError as error:
+            raise ImportError(
+                "Parquet conversion requires pyarrow: python -m pip install pyarrow"
+            ) from error
+
+        csv_path = Path(csv_path)
+        columns = [
+            "trade_id", "price", "qty", "quote_qty", "time",
+            "is_buyer_maker", "is_best_match",
+        ]
+        output_dir = self.csv_dir.parent / "parquet"
+        output_dir.mkdir(parents=True, exist_ok=True)
+        target = output_dir / f"{csv_path.stem}.parquet"
+        partial = target.with_suffix(".parquet.part")
+
+        try:
+            with arrow_csv.open_csv(
+                csv_path,
+                read_options=arrow_csv.ReadOptions(
+                    column_names=columns, block_size=8 * 1024 * 1024,
+                ),
+                convert_options=arrow_csv.ConvertOptions(
+                    column_types={name: pa.string() for name in columns},
+                    strings_can_be_null=False,
+                ),
+            ) as reader:
+                with parquet.ParquetWriter(
+                    partial, reader.schema, compression="snappy",
+                ) as writer:
+                    for batch in reader:
+                        writer.write_batch(batch)
+            os.replace(partial, target)
+            print(f"Converted: {target.name}")
+            return target
+        finally:
+            partial.unlink(missing_ok=True)
+
     def run(self):
         """Download and extract each day in the configured date range."""
         results = []

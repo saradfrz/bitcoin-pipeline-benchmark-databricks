@@ -24,5 +24,5 @@ def test_current_tree_has_no_collisions():
 def test_remote_workspace_path_validates_local_sources():
     config = load_config(ROOT)
     config['workspace_root'] = '/Workspace/Users/example/separate-repo'
-    settings = render_settings(config, 'delta')
+    settings = render_settings(config, 'bitcoin_BTCUSDT_delta')
     assert settings['tasks'][0]['notebook_task']['notebook_path'].startswith(config['workspace_root'])
